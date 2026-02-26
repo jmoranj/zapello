@@ -23,11 +23,21 @@ export class WhatsAppClient {
   }
 
   private createClient(): Client {
+    const args =
+      process.platform === 'linux'
+        ? [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+          ]
+        : [];
+
     return new Client({
       authStrategy: new LocalAuth(),
       puppeteer: {
         executablePath: this.executablePath,
-        args: ['--no-sandbox', '--disable-setuid-sandbox'],
+        args,
       },
     });
   }
@@ -69,10 +79,34 @@ export class WhatsAppClient {
     });
   }
 
+  private initializeWithRetry(attempt: number = 1): void {
+    console.log(`[WhatsApp] Inicializando... (tentativa ${attempt})`);
+    this.client
+      .initialize()
+      .catch((err: unknown) => {
+        const message =
+          err instanceof Error ? err.message : String(err ?? 'unknown');
+
+        const isExecutionContextError = message.includes(
+          'Execution context was destroyed',
+        );
+
+        if (isExecutionContextError && attempt < 3) {
+          console.warn(
+            '[WhatsApp] Execution context destroyed, tentando novamente...',
+          );
+          this.client = this.createClient();
+          setTimeout(() => this.initializeWithRetry(attempt + 1), 2000);
+          return;
+        }
+
+        console.error('[WhatsApp] Erro ao inicializar cliente:', err);
+      });
+  }
+
   start(): void {
     this.registerEvents();
-    this.client.initialize();
-    console.log('[WhatsApp] Inicializando...');
+    this.initializeWithRetry();
   }
 
   async disconnect(): Promise<void> {
